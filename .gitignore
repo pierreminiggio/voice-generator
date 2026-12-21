@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+.venv/
+out/
+private/
+*.wav
+*.mp3
+*.gpg

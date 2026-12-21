@@ -1,0 +1,231 @@
+name: Generate voice
+
+# Manual runs only. This repository is public: the inputs, the logs and the step summary are
+# public too. The private repository (voice-cloner + the reference clips) is cloned with a
+# token kept in the repository secrets, and the audio never leaves it unencrypted.
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: "Voice name (folder voices/<name> in the private repository)"
+        default: "pierre"
+        required: false
+        type: string
+      text_file:
+        description: "Text to read: path of a .txt/.md file in the PRIVATE repository, e.g. texts/tuto.md (recommended, its content stays private)"
+        default: ""
+        required: false
+        type: string
+      text:
+        description: "OR the text itself. PUBLIC: visible in this run's inputs. Leave empty when using text_file"
+        default: ""
+        required: false
+        type: string
+      language:
+        description: "Language of the text (Chatterbox multilingual)"
+        default: "fr"
+        required: false
+        type: choice
+        options:
+          - "ar"
+          - "da"
+          - "de"
+          - "el"
+          - "en"
+          - "es"
+          - "fi"
+          - "fr"
+          - "he"
+          - "hi"
+          - "it"
+          - "ja"
+          - "ko"
+          - "ms"
+          - "nl"
+          - "no"
+          - "pl"
+          - "pt"
+          - "ru"
+          - "sv"
+          - "sw"
+          - "tr"
+          - "zh"
+      exaggeration:
+        description: "Expressiveness, 0.25 to 2.0 (0.5 neutral, higher = more emotion and faster)"
+        default: "0.7"
+        required: false
+        type: string
+      cfg_weight:
+        description: "Pace / reference adherence, 0 to 1 (lower = slower and calmer, 0 limits accent transfer across languages)"
+        default: "0.3"
+        required: false
+        type: string
+      temperature:
+        description: "Randomness of the sampling, 0.05 to 5 (lower = more stable)"
+        default: "0.8"
+        required: false
+        type: string
+      seed:
+        description: "Integer seed to reproduce a take (empty = random, the value used is shown in the summary)"
+        default: ""
+        required: false
+        type: string
+      pause_sentence:
+        description: "Silence between sentences, in seconds (0 to 5)"
+        default: "0.35"
+        required: false
+        type: string
+      pause_paragraph:
+        description: "Silence between paragraphs, in seconds (0 to 5)"
+        default: "0.8"
+        required: false
+        type: string
+      loudness:
+        description: "Target loudness in LUFS (-30 to -5, -16 is the usual podcast / YouTube level)"
+        default: "-16"
+        required: false
+        type: string
+      chunk_max_chars:
+        description: "Maximum characters per synthesized chunk, 50 to 400 (shorter = steadier, longer = smoother)"
+        default: "200"
+        required: false
+        type: string
+      format:
+        description: "Output format"
+        default: "mp3"
+        required: false
+        type: choice
+        options:
+          - mp3
+          - wav
+      delivery:
+        description: "private-release = release in the PRIVATE repository (recommended); encrypted-artifact = AES-256 encrypted artifact of this run"
+        default: "private-release"
+        required: false
+        type: choice
+        options:
+          - private-release
+          - encrypted-artifact
+      retention_days:
+        description: "Retention of the encrypted artifact, 1 to 90 days"
+        default: "7"
+        required: false
+        type: string
+      private_ref:
+        description: "Branch, tag or commit of the private repository (empty = default branch)"
+        default: ""
+        required: false
+        type: string
+      output_name:
+        description: "Output file name without extension (empty = <voice>-<date>)"
+        default: ""
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PYTHONUNBUFFERED: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      GRADIO_ANALYTICS_ENABLED: "False"
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check the secrets
+        env:
+          TOKEN: ${{ secrets.VOICE_CLONER_TOKEN }}
+          REPO: ${{ secrets.VOICE_CLONER_REPO }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$REPO" ]; then
+            echo "::error::Missing repository secrets VOICE_CLONER_TOKEN and/or VOICE_CLONER_REPO (see README.md)"
+            exit 1
+          fi
+          echo "::add-mask::$REPO"
+
+      - name: Check out the private repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.VOICE_CLONER_REPO }}
+          token: ${{ secrets.VOICE_CLONER_TOKEN }}
+          ref: ${{ inputs.private_ref }}
+          path: private
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate the inputs
+        env:
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+          PRIVATE_DIR: ${{ github.workspace }}/private
+        run: python -m voice_generator validate
+
+      - name: Cache the models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/pip
+            ~/.pkuseg
+          key: models-${{ runner.os }}-v1
+
+      - name: Install voice-cloner (CPU only)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install "./private[chatterbox]" "setuptools<82"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Generate the voice
+        id: gen
+        env:
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+          PRIVATE_DIR: ${{ github.workspace }}/private
+          OUT_DIR: ${{ github.workspace }}/out
+        run: python -m voice_generator generate
+
+      - name: Publish as a release of the private repository
+        if: inputs.delivery == 'private-release'
+        env:
+          GH_TOKEN: ${{ secrets.VOICE_CLONER_TOKEN }}
+          PRIVATE_REPO: ${{ secrets.VOICE_CLONER_REPO }}
+          TAG: ${{ steps.gen.outputs.tag }}
+          AUDIO: ${{ steps.gen.outputs.file }}
+          SEED: ${{ steps.gen.outputs.seed }}
+        run: |
+          gh release create "$TAG" "$AUDIO" --repo "$PRIVATE_REPO" \
+            --title "$TAG" --notes "Generated by voice-generator. Seed: $SEED"
+
+      - name: Encrypt the audio
+        if: inputs.delivery == 'encrypted-artifact'
+        env:
+          PASSPHRASE: ${{ secrets.VOICE_CLONER_ARTIFACT_PASSPHRASE }}
+          AUDIO: ${{ steps.gen.outputs.file }}
+        run: |
+          if [ -z "$PASSPHRASE" ]; then
+            echo "::error::Secret VOICE_CLONER_ARTIFACT_PASSPHRASE is required for encrypted-artifact"
+            exit 1
+          fi
+          printf '%s' "$PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 --output "$AUDIO.gpg" "$AUDIO"
+          rm -f "$AUDIO"
+
+      - name: Upload the encrypted artifact
+        if: inputs.delivery == 'encrypted-artifact'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-${{ github.run_id }}
+          path: out/*.gpg
+          retention-days: ${{ steps.gen.outputs.retention_days }}
+          if-no-files-found: error
