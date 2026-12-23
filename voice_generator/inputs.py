@@ -41,6 +41,19 @@ DEFAULTS: dict[str, str] = {
     "output_name": "",
 }
 
+# Batch: settings of the whole run, then the settings each item may override.
+RUN_KEYS = ("delivery", "retention_days", "private_ref")
+ITEM_KEYS = (
+    "text_file", "text", "voice", "language", "exaggeration", "cfg_weight", "temperature", "seed",
+    "pause_sentence", "pause_paragraph", "loudness", "chunk_max_chars", "format", "output_name",
+)
+ITEM_TEXT_KEYS = ("text_file", "text", "voice", "language", "format", "output_name")
+BATCH_DEFAULTS: dict[str, str] = {
+    "items": "",
+    "items_file": "",
+    **{key: value for key, value in DEFAULTS.items() if key not in ("text", "text_file")},
+}
+
 _VOICE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 _OUTPUT_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
 _REF = re.compile(r"[A-Za-z0-9._/][A-Za-z0-9._/-]*")
@@ -176,15 +189,19 @@ def parse_inputs(raw: dict) -> Request:
 
 
 def resolve_text_file(private_root: Path, relative: str) -> Path:
+    return resolve_private_file(private_root, relative, TEXT_SUFFIXES, "text_file")
+
+
+def resolve_private_file(private_root: Path, relative: str, suffixes: tuple[str, ...], field: str) -> Path:
     def refuse(why: str) -> InputError:
-        return InputError([f"text_file: {why}"])
+        return InputError([f"{field}: {why}"])
 
     if not relative or relative.startswith("/") or "\\" in relative or relative.endswith("/"):
         raise refuse("must be a relative path with forward slashes")
     if ".." in relative.split("/"):
         raise refuse("'..' is not allowed")
-    if not relative.lower().endswith(TEXT_SUFFIXES):
-        raise refuse(f"only {', '.join(TEXT_SUFFIXES)} files are accepted")
+    if not relative.lower().endswith(suffixes):
+        raise refuse(f"only {', '.join(suffixes)} files are accepted")
     root = private_root.resolve()
     path = (root / relative).resolve()
     if root != path and root not in path.parents:

@@ -48,6 +48,33 @@ Actions → **Generate voice** → Run workflow.
 
 Invalid values stop the run in a few seconds, before anything heavy is installed, and every problem is listed at once.
 
+## Batch generation
+
+Actions → **Generate voice batch** → Run workflow. Give a JSON list, one entry per audio file:
+
+```json
+[
+  "A plain string is a text using all the shared settings.",
+  {"text": "This one is in English.", "language": "en", "voice": "pierre", "seed": 42},
+  {"text_file": "texts/tuto.md", "format": "wav", "output_name": "tuto"}
+]
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `items` | | the list itself (**public**). Use either `items` or `items_file` |
+| `items_file` | | path of a `.json` file holding the list, **in the private repository** |
+
+The other inputs have the same meaning and defaults as for a single generation:
+
+- **Defaults for every item**, each of which an item may override: `voice`, `language`, `exaggeration`, `cfg_weight`, `temperature`, `seed`, `pause_sentence`, `pause_paragraph`, `loudness`, `chunk_max_chars`, `format`. An empty `seed` gives each item its own random seed.
+- **Item only:** `text` or `text_file` (one is required) and `output_name`.
+- **Whole batch only:** `delivery`, `retention_days`, `private_ref`. Here `output_name` names the batch (default `batch-<date>`); items without their own name are called `<batch>-001`, `<batch>-002`, ...
+
+An invalid or failing item does not stop the others. `report.json` lists what succeeded (item number, file, seed) and what failed (item number, errors), and is delivered with the audio: as files of one private release, or inside one encrypted zip (`gpg --decrypt file.zip.gpg > file.zip`). The run is green if at least one item succeeded, with a warning per failed item, and red if none did. A problem with the batch itself (bad JSON, bad shared setting) stops it before anything heavy is installed.
+
+The `items` input is limited by GitHub's size limit on workflow inputs (about 65,000 characters); use `items_file` for more. The job times out after 6 hours, and nothing is delivered if it does, so split very large batches.
+
 ## Getting the audio
 
 - **`private-release`** (default): a release named `voice-<name>-<run id>` appears in the private repository, with the audio attached. Download it from there. Delete old releases from time to time.
@@ -55,7 +82,7 @@ Invalid values stop the run in a few seconds, before anything heavy is installed
 
 ## What is public, what is not
 
-Public: this repository, the inputs of every run (including `text` and `output_name`), the logs, the step summary (settings only, never the text), the file name.
+Public: this repository, the inputs of every run (including `text`, `items` and `output_name`), the logs, the step summary (settings only, never the text), the file name.
 
 Private: the reference clip, the private repository, the content of `text_file`, the generated audio.
 

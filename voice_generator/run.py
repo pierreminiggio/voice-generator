@@ -26,13 +26,17 @@ INLINE_WARNING = (
 
 
 def _load(env: Mapping[str, str]) -> Request:
+    return parse_inputs(_load_raw(env))
+
+
+def _load_raw(env: Mapping[str, str]) -> dict:
     try:
         raw = json.loads(env.get("INPUTS_JSON") or "{}")
     except json.JSONDecodeError as error:
         raise InputError(["inputs: INPUTS_JSON is not valid JSON"]) from error
     if not isinstance(raw, dict):
         raise InputError(["inputs: INPUTS_JSON must be an object"])
-    return parse_inputs(raw)
+    return raw
 
 
 def _check(env: Mapping[str, str], request: Request) -> Path | None:
@@ -133,8 +137,13 @@ def _summary(request: Request, seed: int, name: str) -> str:
 
 
 def main(argv: list[str], env: Mapping[str, str]) -> int:
-    commands = {"validate": validate, "generate": generate}
+    from .batch import generate_batch, validate_batch  # batch imports this module
+
+    commands = {
+        "validate": validate, "generate": generate,
+        "validate-batch": validate_batch, "batch": generate_batch,
+    }
     if len(argv) != 1 or argv[0] not in commands:
-        print("usage: python -m voice_generator validate|generate")
+        print(f"usage: python -m voice_generator {'|'.join(commands)}")
         return 2
     return commands[argv[0]](env)
